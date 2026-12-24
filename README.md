@@ -1,0 +1,81 @@
+# foleybox
+
+**Broadcast-grade procedural Foley & video-editing SFX synthesizer — zero external sample packs, pure deterministic NumPy DSP.**
+
+`foleybox` synthesizes 48 kHz / 24-bit stereo sound effects (whooshes, cinematic risers, trailer sub-impacts, mechanical typewriter clacks, archival parchment turns, reed quill scratches, 35mm SLR camera shutters, and tactile UI ticks) directly from physics-inspired DSP equations on CPU.
+
+![foleybox animated waveform and log-frequency spectrogram demo](docs/demo.gif)
+
+## Acoustic Proof Sheet (All 8 Presets)
+
+![foleybox 8-panel studio acoustic proof sheet](docs/proof-sheet.png)
+
+## Built-in Presets
+
+| Preset | Category | Default | Acoustic Architecture |
+| :--- | :--- | :---: | :--- |
+| `whoosh` | Transition | `0.90s` | Dual sweeping resonant bandpass air layers + Doppler sub-thump + kinematic L→R stereo pan |
+| `riser` | Tension | `2.40s` | Exponential harmonic sweep + accelerating pulse modulation (3.5→16 Hz) + filtered air swell |
+| `impact-boom` | Cinematic | `1.80s` | Pitch-dropping 108→27 Hz sub-bass + chest punch modes + metallic crack + stereo hall tail |
+| `typewriter-clack` | Mechanical | `0.65s` | Key-down lever click + steel typebar platen impact + modal metallic ping + escapement rebound |
+| `parchment-turn` | Archival Foley | `0.95s` | Fibrous vellum lift grain + sweeping bandpass rustle across L→R + damped desk settle |
+| `quill-scratch` | Archival Foley | `1.20s` | Rhythmic calligraphy strokes with high-frequency nib formants + hollow wooden desk resonance |
+| `camera-shutter` | Mechanical | `0.48s` | 35mm SLR shutter detent + 1st curtain & damped mirror slap + 2nd curtain latch + mirror return |
+| `ui-tick` | Interface | `0.22s` | Tactile woody-glass harmonic ping + 1.5 ms phase-aligned impulse transient + stereo micro-sparkle |
+
+## Installation
+
+```bash
+pip install -e .
+```
+
+Requires Python 3.11+, `numpy`, and `Pillow`. Optional `ffmpeg` on `PATH` enables MP3 / OGG / FLAC export.
+
+## CLI Usage
+
+```bash
+# List all presets
+foleybox list
+
+# Synthesize a 48 kHz / 24-bit stereo WAV + waveform/spectrogram diagnostic card
+foleybox render whoosh -o whoosh.wav --duration 1.1 --brightness 0.7 --seed 42 --card whoosh.png
+
+# Export to MP3 / OGG / FLAC via FFmpeg
+foleybox render impact-boom -o boom.mp3 --intensity 0.95
+
+# Batch-generate a full SFX pack with acoustic manifest.json & diagnostic cards
+foleybox pack -o ./sfx-pack --formats wav,mp3 --cards --seed 42
+
+# Render a diagnostic card for any preset or existing WAV file
+foleybox card parchment-turn -o parchment.png
+
+# Render the 8-panel proof sheet & animated playhead demo GIF
+foleybox proof-sheet -o docs/proof-sheet.png
+foleybox demo-gif -o docs/demo.gif --preset whoosh
+
+# Launch the local dark-mode Studio Web UI (live playback, sliders, spectrogram preview, WAV download)
+foleybox studio --port 8765
+```
+
+## Python API
+
+```python
+from foleybox import analyze_audio, export_audio, render_diagnostic_card, synthesize
+
+buf = synthesize(
+    "parchment-turn",
+    duration=0.95,
+    pitch=1.0,
+    brightness=0.6,
+    intensity=0.8,
+    stereo_width=1.1,
+    seed=42,
+)
+export_audio(buf, "parchment.wav", bit_depth=24)
+render_diagnostic_card(buf, "parchment-card.png")
+print(analyze_audio(buf))
+```
+
+## License
+
+MIT License — see [LICENSE](LICENSE).
