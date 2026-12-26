@@ -112,3 +112,25 @@ node tests/check-studio.cjs http://127.0.0.1:8000/
 
 Set `STUDIO_BROWSER` to `firefox` or `webkit` to run the same test with the
 corresponding installed Playwright browser.
+
+## Preserving audio and diagnostic files
+
+Use distinct paths for audio and the optional PNG. The CLI checks the effective
+audio filename, including an automatic `.wav` suffix. For example, use
+`foleybox render ui-tick -o effects/tick --card cards/tick.png`.
+The `card` command also checks that the destination cannot replace its WAV input.
+
+A paired render prepares both files before publishing either one. A pack
+checks its presets and formats first, stages all files and publishes the
+manifest last. A failed replacement triggers rollback. If a previous file
+cannot be restored, the error gives the recovery copy location when available.
+Allow space for the new outputs and backups of files being replaced. Avoid
+simultaneous writers and readers. A power loss can interrupt these separate
+filesystem operations. Unrelated files in the target directory are left alone.
+
+Diagnostic cards, proof sheets and animated previews are written through temporary
+files. GIF delays follow rounded frame boundaries in 10 ms units. A 48-frame
+preview at 24 fps takes two seconds. The playhead sweeps the selected effect
+once. The silent preview can have a different length from the source sound.
+
+Run `python -m pytest -q tests/test_related_outputs.py` for the focused export checks.

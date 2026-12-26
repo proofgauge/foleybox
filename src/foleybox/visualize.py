@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from ._output import staged_output
 from .dsp import AudioBuffer, analyze_audio
 from .presets import PRESET_SPECS, PRESETS, synthesize
 
@@ -357,8 +358,8 @@ def render_diagnostic_card(
     canvas.paste(panel, (margin, margin))
     if output_path is not None:
         out = Path(output_path)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        canvas.save(out, format="PNG", optimize=True)
+        with staged_output(out) as path:
+            canvas.save(path, format="PNG", optimize=True)
     return canvas
 
 
@@ -435,8 +436,8 @@ def render_proof_sheet(
     draw.text((cb_x + cb_w + 6, fy), "0dB", fill=TEXT_MUTED, font=font_foot)
 
     out = Path(output_path)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    canvas.save(out, format="PNG", optimize=True)
+    with staged_output(out) as path:
+        canvas.save(path, format="PNG", optimize=True)
     return out
 
 
@@ -451,6 +452,8 @@ def render_demo_gif(
     fps: int = 24,
 ) -> Path:
     """Render an animated GIF with a glowing playhead sweeping across waveform + log spectrogram."""
+    if not 1 <= fps <= 100 or n_frames < 1:
+        raise ValueError("GIF needs at least one frame and 1 to 100 fps")
     buf = synthesize(preset, seed=seed)
     spec = PRESET_SPECS[buf.preset]
     accent = _hex_to_rgb(spec.accent_hex)
@@ -523,14 +526,17 @@ def render_demo_gif(
         frames.append(frame.convert("P", palette=Image.ADAPTIVE, colors=256))
 
     out = Path(output_path)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    duration_ms = int(round(1000.0 / max(fps, 1)))
-    frames[0].save(
-        out,
-        save_all=True,
-        append_images=frames[1:],
-        duration=duration_ms,
-        loop=0,
-        optimize=True,
-    )
+    # Round cumulative presentation times on GIF's centisecond clock.
+    stops = [round(i * 100 / fps) for i in range(n_frames + 1)]
+    delays = [10 * (b - a) for a, b in zip(stops[:-1], stops[1:], strict=True)]
+    with staged_output(out) as path:
+        frames[0].save(
+            path,
+            format="GIF",
+            save_all=True,
+            append_images=frames[1:],
+            duration=delays,
+            loop=0,
+            optimize=True,
+        )
     return out

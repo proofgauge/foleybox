@@ -14,6 +14,7 @@ from typing import BinaryIO
 
 import numpy as np
 
+from foleybox._delivery import staged_set
 from foleybox._output import staged_output
 
 from .dsp import AudioBuffer, analyze_audio
@@ -177,55 +178,64 @@ def export_pack(
     from .visualize import render_diagnostic_card
 
     out_dir = Path(output_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
+    normalized = [fmt.strip().lstrip(".").lower() for fmt in formats]
+    if not normalized or any(fmt not in {"wav", "ogg", "mp3", "flac"} for fmt in normalized):
+        raise ValueError("Choose WAV, OGG, MP3 or FLAC for the pack")
+    if any(preset not in PRESETS for preset in presets) or not presets:
+        raise ValueError("Choose at least one known preset")
+    if len(set(normalized)) != len(normalized) or len(set(presets)) != len(presets):
+        raise ValueError("Choose each format and preset only once")
+    paths = [out_dir / f"{preset}.{fmt}" for preset in presets for fmt in normalized]
+    if include_cards:
+        paths.extend(out_dir / f"{preset}-card.png" for preset in presets)
+    manifest_path = out_dir / "manifest.json"
+    with staged_set([*paths, manifest_path]) as staged:
+        manifest_items: list[dict[str, object]] = []
+        for idx, preset in enumerate(presets):
+            buf = synthesize(
+                preset,
+                pitch=pitch,
+                brightness=brightness,
+                intensity=intensity,
+                stereo_width=stereo_width,
+                seed=seed + idx * 17,
+                sample_rate=sample_rate,
+            )
+            metrics = analyze_audio(buf)
+            files: list[str] = []
+            for clean_fmt in normalized:
+                target = out_dir / f"{preset}.{clean_fmt}"
+                export_audio(buf, staged[target], bit_depth=bit_depth)
+                files.append(target.name)
 
-    manifest_items: list[dict[str, object]] = []
-    for idx, preset in enumerate(presets):
-        buf = synthesize(
-            preset,
-            pitch=pitch,
-            brightness=brightness,
-            intensity=intensity,
-            stereo_width=stereo_width,
-            seed=seed + idx * 17,
-            sample_rate=sample_rate,
-        )
-        metrics = analyze_audio(buf)
-        files: list[str] = []
-        for fmt in formats:
-            clean_fmt = fmt.lstrip(".").lower()
-            target = out_dir / f"{preset}.{clean_fmt}"
-            export_audio(buf, target, bit_depth=bit_depth)
-            files.append(target.name)
+            card_name: str | None = None
+            if include_cards:
+                card_path = out_dir / f"{preset}-card.png"
+                render_diagnostic_card(buf, staged[card_path])
+                card_name = card_path.name
 
-        card_name: str | None = None
-        if include_cards:
-            card_path = out_dir / f"{preset}-card.png"
-            render_diagnostic_card(buf, card_path)
-            card_name = card_path.name
+            manifest_items.append(
+                {
+                    "preset": preset,
+                    "seed": buf.seed,
+                    "duration_s": round(metrics.duration_s, 4),
+                    "sample_rate": metrics.sample_rate,
+                    "peak_dbfs": round(metrics.peak_dbfs, 2),
+                    "rms_dbfs": round(metrics.rms_dbfs, 2),
+                    "crest_factor_db": round(metrics.crest_factor_db, 2),
+                    "spectral_centroid_hz": round(metrics.spectral_centroid_hz, 1),
+                    "stereo_correlation": round(metrics.stereo_correlation, 3),
+                    "files": files,
+                    "card": card_name,
+                }
+            )
 
-        manifest_items.append(
-            {
-                "preset": preset,
-                "seed": buf.seed,
-                "duration_s": round(metrics.duration_s, 4),
-                "sample_rate": metrics.sample_rate,
-                "peak_dbfs": round(metrics.peak_dbfs, 2),
-                "rms_dbfs": round(metrics.rms_dbfs, 2),
-                "crest_factor_db": round(metrics.crest_factor_db, 2),
-                "spectral_centroid_hz": round(metrics.spectral_centroid_hz, 1),
-                "stereo_correlation": round(metrics.stereo_correlation, 3),
-                "files": files,
-                "card": card_name,
-            }
-        )
-
-    manifest = {
-        "generator": "foleybox",
-        "version": "1.0.0",
-        "bit_depth": bit_depth,
-        "sample_rate": sample_rate,
-        "items": manifest_items,
-    }
-    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    return manifest
+        manifest = {
+            "generator": "foleybox",
+            "version": "1.0.0",
+            "bit_depth": bit_depth,
+            "sample_rate": sample_rate,
+            "items": manifest_items,
+        }
+        staged[manifest_path].write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        return manifest
