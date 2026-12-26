@@ -8,7 +8,9 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import wave
 from pathlib import Path
+from typing import BinaryIO
 
 import numpy as np
 
@@ -17,53 +19,49 @@ from foleybox._output import staged_output
 from .dsp import AudioBuffer, analyze_audio
 from .presets import PRESETS, synthesize
 
+_BLOCK_FRAMES = 16384
+
+
+def _write_pcm(stream: BinaryIO, audio: np.ndarray, rate: int, depth: int) -> None:
+    """Write bounded blocks, including for views with non-contiguous samples."""
+    if audio.ndim != 2 or audio.shape[1] != 2:
+        raise ValueError(f"Expected stereo audio with shape (N, 2), got {audio.shape}")
+    if depth not in (16, 24):
+        raise ValueError(f"bit_depth must be 16 or 24, got {depth}")
+    width = depth // 8
+    if not isinstance(rate, (int, np.integer)) or not 0 < rate <= 0xFFFFFFFF // (2 * width):
+        raise ValueError("sample_rate must be a positive integer within WAV limits")
+    if audio.shape[0] * (2 * width) > 0xFFFFFFFF - 36:
+        raise ValueError("Audio exceeds the 32-bit RIFF size limit. Split the recording.")
+
+    with wave.open(stream, "wb") as wav:
+        wav.setparams((2, width, int(rate), len(audio), "NONE", ""))
+        for offset in range(0, len(audio), _BLOCK_FRAMES):
+            block = audio[offset : offset + _BLOCK_FRAMES]
+            if not np.isfinite(block).all():
+                raise ValueError(f"Non-finite sample in block starting at frame {offset}")
+            clipped = np.clip(block, -1.0, 1.0)
+            if depth == 16:
+                pcm = np.round(clipped * 32767.0).astype("<i2")
+            else:
+                scaled = np.round(clipped * 8388607.0).astype("<i4", order="C")
+                pcm = scaled.view(np.uint8).reshape(-1, 4)[:, :3]
+            wav.writeframesraw(pcm.tobytes())
+
 
 def encode_wav_bytes(buf: AudioBuffer, *, bit_depth: int = 24) -> bytes:
     """Encode a stereo AudioBuffer to exact 16-bit or 24-bit PCM RIFF WAV bytes."""
-    if bit_depth not in (16, 24):
-        raise ValueError(f"Unsupported bit_depth={bit_depth}; choose 16 or 24.")
-
-    clipped = np.clip(buf.samples, -1.0, 1.0)
-    n_frames, n_channels = clipped.shape
-    bytes_per_sample = bit_depth // 8
-
-    if bit_depth == 16:
-        pcm = np.round(clipped * 32767.0).astype("<i2").tobytes()
-    else:
-        # 24-bit signed little-endian PCM (exact 3 bytes per sample)
-        scaled = np.round(clipped * 8388607.0).astype("<i4")
-        raw4 = scaled.view(np.uint8).reshape(n_frames, n_channels, 4)
-        pcm = raw4[:, :, :3].tobytes()
-
-    byte_rate = buf.sample_rate * n_channels * bytes_per_sample
-    block_align = n_channels * bytes_per_sample
-    data_size = len(pcm)
-    riff_size = 36 + data_size
-
-    header = struct.pack(
-        "<4sI4s4sIHHIIHH4sI",
-        b"RIFF",
-        riff_size,
-        b"WAVE",
-        b"fmt ",
-        16,
-        1,  # PCM format
-        n_channels,
-        buf.sample_rate,
-        byte_rate,
-        block_align,
-        bit_depth,
-        b"data",
-        data_size,
-    )
-    return header + pcm
+    stream = io.BytesIO()
+    _write_pcm(stream, buf.samples, buf.sample_rate, bit_depth)
+    return stream.getvalue()
 
 
 def write_wav(buf: AudioBuffer, path: str | Path, *, bit_depth: int = 24) -> Path:
     """Write a stereo AudioBuffer to a 16-bit or 24-bit PCM WAV file."""
     final = Path(path)
     with staged_output(final) as out_path:
-        out_path.write_bytes(encode_wav_bytes(buf, bit_depth=bit_depth))
+        with out_path.open("wb") as stream:
+            _write_pcm(stream, buf.samples, buf.sample_rate, bit_depth)
         return final
 
 

@@ -87,3 +87,13 @@ For stereo WAV and converted sound effects, choose a regular file in a writable 
 WAV writes and external codec conversions now share the same publication rule. Each file in a batch commits independently.
 
 Covered entry points include `write_wav`, `export_audio`. Run `python -m pytest -q tests/test_output_commit.py` to exercise interrupted and successful writes.
+
+## Long WAV exports
+
+Use `write_wav` to convert stereo samples in blocks of 16,384 frames. The source
+array stays in memory, but file output needs no second full-length PCM buffer.
+`encode_wav_bytes` returns the entire WAV in memory for callers that need bytes.
+Both use signed little-endian PCM and clip finite levels to the range −1 to 1.
+The writer rejects non-finite samples, invalid sample rates and recordings too
+large for classic RIFF. Split those recordings before encoding. A failed write
+leaves the existing file intact.
