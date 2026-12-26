@@ -12,6 +12,8 @@ from pathlib import Path
 
 import numpy as np
 
+from foleybox._output import staged_output
+
 from .dsp import AudioBuffer, analyze_audio
 from .presets import PRESETS, synthesize
 
@@ -59,10 +61,10 @@ def encode_wav_bytes(buf: AudioBuffer, *, bit_depth: int = 24) -> bytes:
 
 def write_wav(buf: AudioBuffer, path: str | Path, *, bit_depth: int = 24) -> Path:
     """Write a stereo AudioBuffer to a 16-bit or 24-bit PCM WAV file."""
-    out_path = Path(path)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_bytes(encode_wav_bytes(buf, bit_depth=bit_depth))
-    return out_path
+    final = Path(path)
+    with staged_output(final) as out_path:
+        out_path.write_bytes(encode_wav_bytes(buf, bit_depth=bit_depth))
+        return final
 
 
 def read_wav(path: str | Path) -> AudioBuffer:
@@ -135,26 +137,28 @@ def export_audio(
     if ext not in {".mp3", ".ogg", ".flac"}:
         raise ValueError(f"Unsupported audio format {ext!r}. Use .wav, .mp3, .ogg, or .flac.")
 
-    ffmpeg = shutil.which("ffmpeg")
-    if ffmpeg is None:
-        raise RuntimeError(f"FFmpeg is required to export {ext} files but was not found on PATH.")
+    final = out_path
+    with staged_output(final) as out_path:
+        ffmpeg = shutil.which("ffmpeg")
+        if ffmpeg is None:
+            raise RuntimeError(f"FFmpeg is required to export {ext} files but was not found on PATH.")
 
-    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
-        tmp_path = Path(tmp.name)
-    try:
-        write_wav(buf, tmp_path, bit_depth=24)
-        cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(tmp_path)]
-        if ext == ".mp3":
-            cmd += ["-c:a", "libmp3lame", "-b:a", bitrate]
-        elif ext == ".ogg":
-            cmd += ["-c:a", "libvorbis", "-q:a", "7"]
-        elif ext == ".flac":
-            cmd += ["-c:a", "flac", "-sample_fmt", "s32" if bit_depth == 24 else "s16"]
-        cmd.append(str(out_path))
-        subprocess.run(cmd, check=True)
-    finally:
-        tmp_path.unlink(missing_ok=True)
-    return out_path
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+            tmp_path = Path(tmp.name)
+        try:
+            write_wav(buf, tmp_path, bit_depth=24)
+            cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(tmp_path)]
+            if ext == ".mp3":
+                cmd += ["-c:a", "libmp3lame", "-b:a", bitrate]
+            elif ext == ".ogg":
+                cmd += ["-c:a", "libvorbis", "-q:a", "7"]
+            elif ext == ".flac":
+                cmd += ["-c:a", "flac", "-sample_fmt", "s32" if bit_depth == 24 else "s16"]
+            cmd.append(str(out_path))
+            subprocess.run(cmd, check=True)
+        finally:
+            tmp_path.unlink(missing_ok=True)
+        return final
 
 
 def export_pack(
