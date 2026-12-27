@@ -66,54 +66,107 @@ def write_wav(buf: AudioBuffer, path: str | Path, *, bit_depth: int = 24) -> Pat
         return final
 
 
+_PCM_SUBTYPE = bytes.fromhex("01000000 0000 1000 8000 00aa00389b71")
+
+
+def _exact(stream: BinaryIO, count: int) -> bytes:
+    data = stream.read(count)
+    if len(data) != count:
+        raise ValueError("Truncated WAV file")
+    return data
+
+
+def _pcm_format(stream: BinaryIO, size: int) -> tuple[int, int, int]:
+    if size < 16:
+        raise ValueError("Incomplete WAV format chunk")
+    encoding, channels, rate, byte_rate, stride, bits = struct.unpack(
+        "<HHIIHH", _exact(stream, 16)
+    )
+    if encoding == 0xFFFE:
+        # Standard FFmpeg output for 24-bit WAV often uses WAVE_FORMAT_EXTENSIBLE.
+        if size < 40:
+            raise ValueError("Incomplete extensible WAV format")
+        extra, valid, _, subtype = struct.unpack("<HHI16s", _exact(stream, 24))
+        if not 22 <= extra <= size - 18 or subtype != _PCM_SUBTYPE or valid != bits:
+            raise ValueError("Expected full-width integer PCM in extensible WAV")
+    elif encoding != 1:
+        raise ValueError(f"Only integer PCM WAV is supported, got format={encoding}")
+    if channels not in (1, 2) or bits not in (16, 24) or rate == 0:
+        raise ValueError("Expected mono or stereo 16/24-bit PCM with a positive sample rate")
+    if stride != channels * (bits // 8) or byte_rate != rate * stride:
+        raise ValueError("Inconsistent PCM block alignment or byte rate")
+    return channels, rate, stride
+
+
+def _pcm_layout(stream: BinaryIO) -> tuple[int, int, int, int]:
+    """Read metadata, validate all declared boundaries, then seek to the payload."""
+    length = stream.seek(0, 2)
+    stream.seek(0)
+    riff, size, wave_id = struct.unpack("<4sI4s", _exact(stream, 12))
+    if riff != b"RIFF" or wave_id != b"WAVE" or size < 4:
+        raise ValueError("Expected a RIFF WAVE header")
+    limit = size + 8
+    if limit > length:
+        raise ValueError("Truncated WAV file: RIFF size exceeds file length")
+
+    fmt = None
+    payload = None
+    while stream.tell() < limit:
+        if limit - stream.tell() < 8:
+            raise ValueError("Truncated WAV chunk header")
+        kind, count = struct.unpack("<4sI", _exact(stream, 8))
+        start = stream.tell()
+        end = start + count
+        if end > limit:
+            raise ValueError("WAV chunk exceeds the RIFF boundary")
+        if kind == b"fmt ":
+            if fmt is not None:
+                raise ValueError("Duplicate WAV format chunk")
+            fmt = _pcm_format(stream, count)
+        elif kind == b"data":
+            if payload is not None:
+                raise ValueError("Multiple WAV data chunks are unsupported")
+            payload = (start, count)
+        # The wave module can omit the pad at the end of an odd-sized mono file.
+        stream.seek(end + (count % 2 if end < limit else 0))
+
+    if fmt is None or payload is None:
+        raise ValueError("WAV requires both fmt and data chunks")
+    channels, rate, stride = fmt
+    start, count = payload
+    if count % stride:
+        raise ValueError("Incomplete PCM frame in WAV data")
+    stream.seek(start)
+    return channels, rate, stride, count // stride
+
+
 def read_wav(path: str | Path) -> AudioBuffer:
-    """Read a 16-bit or 24-bit PCM WAV file into an AudioBuffer."""
-    raw = Path(path).read_bytes()
-    stream = io.BytesIO(raw)
-    if stream.read(4) != b"RIFF":
-        raise ValueError("Not a valid RIFF WAV file")
-    stream.read(4)  # chunk size
-    if stream.read(4) != b"WAVE":
-        raise ValueError("Not a valid WAVE file")
-
-    sample_rate = 48_000
-    n_channels = 2
-    bit_depth = 16
-    audio_format = 1
-    pcm_data = b""
-
-    while stream.tell() < len(raw):
-        chunk_hdr = stream.read(8)
-        if len(chunk_hdr) < 8:
-            break
-        chunk_id, chunk_size = struct.unpack("<4sI", chunk_hdr)
-        chunk_body = stream.read(chunk_size)
-        if chunk_size % 2 == 1:
-            stream.read(1)
-        if chunk_id == b"fmt ":
-            audio_format, n_channels, sample_rate, _, _, bit_depth = struct.unpack(
-                "<HHIIHH", chunk_body[:16]
-            )
-        elif chunk_id == b"data":
-            pcm_data = chunk_body
-
-    if audio_format != 1:
-        raise ValueError(f"Only PCM WAV (format=1) is supported, got format={audio_format}")
-
-    if bit_depth == 16:
-        arr = np.frombuffer(pcm_data, dtype="<i2").astype(np.float64) / 32768.0
-    elif bit_depth == 24:
-        n_total = len(pcm_data) // 3
-        raw3 = np.frombuffer(pcm_data[: n_total * 3], dtype=np.uint8).reshape(n_total, 3)
-        # Sign-extend 24-bit little-endian to int32
-        sign = np.where((raw3[:, 2] & 0x80) != 0, 0xFF, 0x00).astype(np.uint8)[:, None]
-        raw4 = np.concatenate([raw3, sign], axis=1)
-        arr = raw4.view("<i4").reshape(-1).astype(np.float64) / 8388608.0
-    else:
-        raise ValueError(f"Unsupported WAV bit depth: {bit_depth}")
-
-    samples = arr.reshape(-1, n_channels)
-    return AudioBuffer(samples=samples, sample_rate=sample_rate, preset=Path(path).stem)
+    """Read complete 16/24-bit PCM frames in blocks, duplicating mono on both channels."""
+    source = Path(path)
+    with source.open("rb") as stream:
+        channels, rate, stride, frames = _pcm_layout(stream)
+        samples = np.empty((frames, 2), dtype=np.float64)
+        for offset in range(0, frames, _BLOCK_FRAMES):
+            count = min(_BLOCK_FRAMES, frames - offset)
+            raw = _exact(stream, count * stride)
+            if stride == 2 * channels:
+                block = np.frombuffer(raw, dtype="<i2").reshape(count, channels)
+                scale = 32768.0
+            else:
+                # Sign-extend each little-endian 24-bit value via its signed high byte.
+                data = np.frombuffer(raw, dtype=np.uint8).reshape(count, channels, 3)
+                block = data[:, :, 2].view(np.int8).astype(np.int32)
+                block <<= 8
+                block |= data[:, :, 1]
+                block <<= 8
+                block |= data[:, :, 0]
+                scale = 8388608.0
+            samples[offset : offset + count] = block / scale
+    # This new array is already finite, float64 and stereo. Transfer ownership
+    # after the last complete read to avoid a second copy of the entire clip.
+    result = AudioBuffer(samples=np.empty((0, 2)), sample_rate=rate, preset=source.stem)
+    result.samples = samples
+    return result
 
 
 def export_audio(

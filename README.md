@@ -134,3 +134,27 @@ preview at 24 fps takes two seconds. The playhead sweeps the selected effect
 once. The silent preview can have a different length from the source sound.
 
 Run `python -m pytest -q tests/test_related_outputs.py` for the focused export checks.
+
+### Reading WAV files from a recorder or FFmpeg
+
+`read_wav` accepts mono and stereo RIFF/WAVE with 16-bit or 24-bit integer
+PCM, including full-width PCM in WAVE_FORMAT_EXTENSIBLE. For example,
+FFmpeg often stores 24-bit recordings in this form. A mono channel appears
+on both sides of the returned stereo buffer. The original rate is retained.
+
+```sh
+foleybox card recording.wav -o recording-check.png
+python -m pytest tests/test_wav_input.py
+```
+
+The reader checks the declared RIFF and chunk lengths, format, byte rate,
+block alignment and complete sample frames before making a card. Missing
+chunks, duplicate audio sections or a recording cut short by even one
+frame cause an error and preserve any previous card. Unrelated metadata
+inside the container is skipped. Bytes after the RIFF boundary are ignored.
+
+PCM conversion reads up to 16,384 frames at a time. The returned stereo
+float64 array still needs 16 bytes per sample frame, about 44 MiB for one
+minute at 48 kHz. Diagnostic plots and spectrum analysis need more memory.
+RF64, float PCM, compressed WAV and audio with more than two channels
+require conversion to a supported format first.
