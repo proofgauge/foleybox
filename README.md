@@ -79,3 +79,82 @@ print(analyze_audio(buf))
 ## License
 
 MIT License — see [LICENSE](LICENSE).
+
+## Replacing an existing export
+
+For stereo WAV and converted sound effects, choose a regular file in a writable directory with enough room for a new copy. The exporter prepares the replacement beside the destination. It only replaces the previous file after a successful write and a nonempty result. Symlinks and directory destinations are rejected for these file outputs. A nonempty file can still contain invalid media.
+
+WAV writes and external codec conversions now share the same publication rule. Each file in a batch commits independently.
+
+Covered entry points include `write_wav`, `export_audio`. Run `python -m pytest -q tests/test_output_commit.py` to exercise interrupted and successful writes.
+
+## Long WAV exports
+
+Use `write_wav` to convert stereo samples in blocks of 16,384 frames. The source
+array stays in memory, but file output needs no second full-length PCM buffer.
+`encode_wav_bytes` returns the entire WAV in memory for callers that need bytes.
+Both use signed little-endian PCM and clip finite levels to the range −1 to 1.
+The writer rejects non-finite samples, invalid sample rates and recordings too
+large for classic RIFF. Split those recordings before encoding. A failed write
+leaves the existing file intact.
+
+### Check keyboard access and preview sizing
+
+The check verifies form labels and confirms that the preview and controls fit at eight window widths, including 320 px.
+
+Start Studio on the loopback interface. With Node.js, Playwright and its Chromium
+browser installed for testing, run this command in another terminal from the
+repository root, substituting the local URL printed by Studio.
+
+```sh
+node tests/check-studio.cjs http://127.0.0.1:8000/
+```
+
+Set `STUDIO_BROWSER` to `firefox` or `webkit` to run the same test with the
+corresponding installed Playwright browser.
+
+## Preserving audio and diagnostic files
+
+Use distinct paths for audio and the optional PNG. The CLI checks the effective
+audio filename, including an automatic `.wav` suffix. For example, use
+`foleybox render ui-tick -o effects/tick --card cards/tick.png`.
+The `card` command also checks that the destination cannot replace its WAV input.
+
+A paired render prepares both files before publishing either one. A pack
+checks its presets and formats first, stages all files and publishes the
+manifest last. A failed replacement triggers rollback. If a previous file
+cannot be restored, the error gives the recovery copy location when available.
+Allow space for the new outputs and backups of files being replaced. Avoid
+simultaneous writers and readers. A power loss can interrupt these separate
+filesystem operations. Unrelated files in the target directory are left alone.
+
+Diagnostic cards, proof sheets and animated previews are written through temporary
+files. GIF delays follow rounded frame boundaries in 10 ms units. A 48-frame
+preview at 24 fps takes two seconds. The playhead sweeps the selected effect
+once. The silent preview can have a different length from the source sound.
+
+Run `python -m pytest -q tests/test_related_outputs.py` for the focused export checks.
+
+### Reading WAV files from a recorder or FFmpeg
+
+`read_wav` accepts mono and stereo RIFF/WAVE with 16-bit or 24-bit integer
+PCM, including full-width PCM in WAVE_FORMAT_EXTENSIBLE. For example,
+FFmpeg often stores 24-bit recordings in this form. A mono channel appears
+on both sides of the returned stereo buffer. The original rate is retained.
+
+```sh
+foleybox card recording.wav -o recording-check.png
+python -m pytest tests/test_wav_input.py
+```
+
+The reader checks the declared RIFF and chunk lengths, format, byte rate,
+block alignment and complete sample frames before making a card. Missing
+chunks, duplicate audio sections or a recording cut short by even one
+frame cause an error and preserve any previous card. Unrelated metadata
+inside the container is skipped. Bytes after the RIFF boundary are ignored.
+
+PCM conversion reads up to 16,384 frames at a time. The returned stereo
+float64 array still needs 16 bytes per sample frame, about 44 MiB for one
+minute at 48 kHz. Diagnostic plots and spectrum analysis need more memory.
+RF64, float PCM, compressed WAV and audio with more than two channels
+require conversion to a supported format first.

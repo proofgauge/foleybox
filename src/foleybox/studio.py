@@ -129,6 +129,16 @@ _STUDIO_HTML = """<!doctype html>
   audio { width: 100%; margin-top: 14px; }
   .desc { color: var(--muted); font-size: 13px; margin: 0 0 12px 0; }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+
+:root { color-scheme: dark; }
+input:focus-visible, select:focus-visible, textarea:focus-visible,
+button:focus-visible, a:focus-visible {
+  outline: 3px solid #88dbff;
+  outline-offset: 2px;
+}
+@media (forced-colors: active) {
+  :focus-visible { outline-color: Highlight; }
+}
 </style>
 </head>
 <body>
@@ -140,27 +150,27 @@ _STUDIO_HTML = """<!doctype html>
   <section class="card">
     <div id="presetList" class="preset-grid"></div>
     <div class="control">
-      <label><span>DURATION (s)</span><span id="vDuration">0.90</span></label>
+      <label for="duration"><span>DURATION (s)</span><span id="vDuration">0.90</span></label>
       <input id="duration" type="range" min="0.1" max="5.0" step="0.05" value="0.90" />
     </div>
     <div class="control">
-      <label><span>PITCH</span><span id="vPitch">1.00</span></label>
+      <label for="pitch"><span>PITCH</span><span id="vPitch">1.00</span></label>
       <input id="pitch" type="range" min="0.5" max="2.0" step="0.05" value="1.00" />
     </div>
     <div class="control">
-      <label><span>BRIGHTNESS</span><span id="vBrightness">0.55</span></label>
+      <label for="brightness"><span>BRIGHTNESS</span><span id="vBrightness">0.55</span></label>
       <input id="brightness" type="range" min="0.0" max="1.0" step="0.05" value="0.55" />
     </div>
     <div class="control">
-      <label><span>INTENSITY</span><span id="vIntensity">0.75</span></label>
+      <label for="intensity"><span>INTENSITY</span><span id="vIntensity">0.75</span></label>
       <input id="intensity" type="range" min="0.1" max="1.0" step="0.05" value="0.75" />
     </div>
     <div class="control">
-      <label><span>STEREO WIDTH</span><span id="vWidth">1.00</span></label>
+      <label for="stereo_width"><span>STEREO WIDTH</span><span id="vWidth">1.00</span></label>
       <input id="stereo_width" type="range" min="0.0" max="1.8" step="0.05" value="1.00" />
     </div>
     <div class="control">
-      <label><span>SEED</span><span>DETERMINISTIC</span></label>
+      <label for="seed"><span>SEED</span><span>DETERMINISTIC</span></label>
       <input id="seed" type="number" value="42" />
     </div>
     <div class="actions">

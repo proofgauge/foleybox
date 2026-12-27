@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import subprocess
 import sys
 from pathlib import Path
 
 from . import __version__
+from ._delivery import separate, staged_set
 from .dsp import DEFAULT_SAMPLE_RATE, analyze_audio
 from .io import export_audio, export_pack, read_wav
 from .presets import PRESETS, list_presets, synthesize
@@ -72,6 +74,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    try:
+        return _run(args)
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
+        parser.error(str(exc))
+
+
+def _run(args: argparse.Namespace) -> int:
     if args.command == "list":
         for spec in list_presets():
             print(f"{spec.name:<18} {spec.default_duration:4.2f}s  [{spec.category:<14}]  {spec.description}")
@@ -88,14 +97,22 @@ def main(argv: list[str] | None = None) -> int:
             seed=args.seed,
             sample_rate=args.sample_rate,
         )
-        out_path = export_audio(buf, args.output, bit_depth=args.bit_depth)
+        if args.card:
+            out_path = Path(args.output)
+            if not out_path.suffix:
+                out_path = out_path.with_suffix(".wav")
+            card = Path(args.card)
+            with staged_set([out_path, card]) as staged:
+                export_audio(buf, staged[out_path], bit_depth=args.bit_depth)
+                render_diagnostic_card(buf, staged[card])
+        else:
+            out_path = export_audio(buf, args.output, bit_depth=args.bit_depth)
         m = analyze_audio(buf)
         print(
             f"Rendered {args.preset} -> {out_path} "
             f"({m.duration_s:.2f}s, peak {m.peak_dbfs:.1f} dBFS, rms {m.rms_dbfs:.1f} dBFS)"
         )
         if args.card:
-            render_diagnostic_card(buf, args.card)
             print(f"Saved diagnostic card -> {args.card}")
         return 0
 
@@ -114,6 +131,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "card":
         src_path = Path(args.source)
         if src_path.exists() and src_path.suffix.lower() == ".wav":
+            separate(src_path, Path(args.output))
             buf = read_wav(src_path)
         else:
             buf = synthesize(args.source, seed=args.seed)
